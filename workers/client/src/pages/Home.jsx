@@ -192,7 +192,10 @@ function Today({ onTypeCode, onOffset }) {
     try {
       position = await getPosition();
     } catch (err) {
-      setOutcome(session.id, { kind: 'location', problem: err instanceof LocationError ? err.kind : 'UNAVAILABLE' });
+      const kind = err instanceof LocationError ? err.kind : 'UNAVAILABLE';
+      setOutcome(session.id, { kind: 'location', problem: kind });
+      // The server never hears of this attempt otherwise; the office's dashboard counts it.
+      api.post('/clock/problem', { sessionId: session.id, action, kind }).catch(() => {});
       busy.current = false;
       setActing(null);
       return;

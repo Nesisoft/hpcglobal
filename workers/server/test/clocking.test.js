@@ -465,3 +465,36 @@ test('QR: with two services on at once, each screen’s code clocks into its own
   assert.ok(await prisma.attendance.findUnique({ where: { workerId_sessionId: { workerId: w.id, sessionId: second.id } } }));
   assert.equal(await prisma.attendance.findUnique({ where: { workerId_sessionId: { workerId: w.id, sessionId: first.id } } }), null);
 });
+
+// ─── What didn't happen ───────────────────────────────────────────────────────
+
+test('refused clock-ins are noted — how far, how sure — and add up on the dashboard', async () => {
+  const s = await session({ startedMinutesAgo: 5 });
+  const later = await session({ startedMinutesAgo: -180 });
+  const { w, token } = await freshWorker();
+
+  assert.equal((await as(token).post('/clock/in', { sessionId: s.id, ...FAR })).status, 400);
+  assert.equal((await as(token).post('/clock/in', { sessionId: later.id, ...AT_VENUE })).status, 400, 'not open yet');
+  assert.equal((await as(token).post('/clock/problem', { sessionId: s.id, action: 'in', kind: 'DENIED' })).status, 200);
+  assert.equal((await as(token).post('/clock/problem', { action: 'in', kind: 'MADE_UP' })).status, 400);
+  // ...and then got in after all.
+  assert.equal((await as(token).post('/clock/in', { sessionId: s.id, ...AT_VENUE })).status, 201);
+
+  const noted = await prisma.clockRefusal.findMany({ where: { workerId: w.id }, orderBy: { createdAt: 'asc' } });
+  assert.deepEqual(noted.map((r) => r.reason), ['TOO_FAR', 'NOT_OPEN', 'LOCATION_DENIED']);
+  const far = noted[0];
+  assert.ok(far.distanceM > 300 && far.distanceM < 360, `about 330 m, was ${far.distanceM}`);
+  assert.equal(far.allowedM, 110, 'the 100 m radius and the 10 m the phone was unsure by');
+  assert.equal(far.accuracyM, 10);
+  assert.equal(far.action, 'IN');
+  const row = await prisma.clockRefusal.findFirst({ where: { workerId: w.id, reason: 'TOO_FAR' } });
+  assert.equal(row.distanceM, far.distanceM, 'a distance, never a position');
+
+  const dash = await as(adminToken).get('/admin/dashboard');
+  assert.equal(dash.status, 200);
+  const p = dash.body.problems;
+  assert.ok(p.total >= 3 && p.people >= 1);
+  assert.ok(p.byReason.some((r) => r.reason === 'LOCATION_DENIED'));
+  assert.ok(p.tooFar.count >= 1 && p.tooFar.medianBeyondM > 0);
+  assert.ok(p.refusedThenIn >= 1, 'got in after all');
+});

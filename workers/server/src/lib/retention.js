@@ -11,7 +11,7 @@ const KEEP_DAYS = 90;
 
 async function forgetOldDetails(db, now = new Date()) {
   const before = new Date(now.getTime() - KEEP_DAYS * 864e5);
-  const [positions, scans] = await Promise.all([
+  const [positions, scans, refusals] = await Promise.all([
     db.attendance.updateMany({
       where: {
         clockInAt: { lt: before },
@@ -25,8 +25,9 @@ async function forgetOldDetails(db, now = new Date()) {
       },
     }),
     db.qrScan.deleteMany({ where: { createdAt: { lt: before } } }),
+    db.clockRefusal.deleteMany({ where: { createdAt: { lt: before } } }),
   ]);
-  return { positions: positions.count, scans: scans.count };
+  return { positions: positions.count, scans: scans.count, refusals: refusals.count };
 }
 
 module.exports = { forgetOldDetails, KEEP_DAYS };

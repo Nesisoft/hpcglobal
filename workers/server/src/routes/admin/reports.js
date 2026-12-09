@@ -11,6 +11,7 @@ const { todayKey, dateOnly, isTime } = require('../../lib/time');
 const { ensureSessions, closeFinished, presentSession } = require('../../lib/sessions');
 const { buildReport, buildRegister, byDepartment, reportCsvRows, parsePeriod } = require('../../lib/reports');
 const { sendCsv } = require('../../lib/csv');
+const { refusalSummary } = require('../../lib/refusals');
 const { markPresent, removeAttendance, setClockOut, ADMIN_DAYS_BACK } = require('../../lib/marking');
 
 // The church-wide view: today at a glance, reports by worker, department and
@@ -62,6 +63,8 @@ router.get('/dashboard', handle('admin dashboard', async (_req, res) => {
     today:     todays,
     month:     { from: month.from, to: month.to, sessions: month.sessions, totals: month.totals, weeks: month.weeks },
     departments: byDepartment(month.rows),
+    // Clock-ins that didn't happen this past week, and why.
+    problems:    await refusalSummary(prisma, { since: new Date(now.getTime() - 7 * 864e5) }),
   });
 }));
 
