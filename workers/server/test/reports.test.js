@@ -368,3 +368,35 @@ test('withdrawing leave: while waiting, or before it begins — not once it has'
   assert.equal(res.body.leave.status, 'CANCELLED');
   assert.equal((await as(m1Token).post(`/leave/${future.body.leave.id}/cancel`)).status, 404, 'not someone else’s');
 });
+
+test('putting in a forgotten clock-out: the time they left, by someone else, once', async () => {
+  const forgot = await prisma.attendance.findFirst({ where: { workerId: m1.id, sessionId: S.d3.id } });
+  assert.equal(forgot.autoClockedOut, true);
+  const put = (token, base, body) => as(token).post(`/${base}/attendance/${forgot.id}/clock-out`, body);
+
+  assert.equal((await put(hodToken, 'hod', { leftAt: '09:00' })).body.field, 'reason');
+  assert.equal((await put(hodToken, 'hod', { leftAt: '07:00', reason: 'Saw her leave' })).body.field, 'leftAt', 'before she came in');
+  assert.equal((await put(hodToken, 'hod', { leftAt: '11:00', reason: 'Saw her leave' })).body.field, 'leftAt', 'after clock-out closed');
+  assert.equal((await put(otherHodToken, 'hod', { leftAt: '09:00', reason: 'Not mine' })).status, 404, 'not another department’s');
+
+  const res = await put(hodToken, 'hod', { leftAt: '09:00', reason: 'She left after the sermon; phone was off' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.attendance.autoClockedOut, false);
+  assert.equal(res.body.attendance.minutesPresent, 90);
+  assert.equal(res.body.attendance.leftEarlyMinutes, 30);
+  assert.equal(res.body.attendance.clockOutMethod, 'MANUAL');
+  assert.equal(res.body.attendance.markedByName, 'Hannah Worker');
+  assert.match((await prisma.auditLog.findFirst({ where: { action: 'attendance.clockOut' } })).summary, /left 09:00/);
+  assert.equal((await put(hodToken, 'hod', { leftAt: '09:10', reason: 'Again' })).status, 409, 'once');
+
+  // The report no longer counts it as a missed clock-out.
+  const report = await as(hodToken).get(`/hod/report?from=${S.d3.date.toISOString().slice(0, 10)}&to=${S.d3.date.toISOString().slice(0, 10)}`);
+  assert.equal(report.body.rows.find((r) => r.worker.id === m1.id).noClockOut, 0);
+
+  // Nobody puts in their own; the office can for anyone.
+  const mine = await prisma.attendance.create({
+    data: { workerId: hod.id, sessionId: S.d10.id, method: 'GPS', clockInAt: S.d10.startsAt, status: 'ON_TIME', autoClockedOut: true },
+  });
+  assert.equal((await as(hodToken).post(`/hod/attendance/${mine.id}/clock-out`, { leftAt: '09:00', reason: 'I left at nine' })).status, 403);
+  assert.equal((await as(adminToken).post(`/admin/attendance/${mine.id}/clock-out`, { leftAt: '09:00', reason: 'Confirmed with her' })).status, 200);
+});
