@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BellRing, BellOff } from 'lucide-react';
 import { Alert, Spinner } from './ui';
 import { reminderState, turnOn, turnOff } from '../lib/push';
+import { useAuth } from '../lib/auth';
 
 const NUDGE_SNOOZE = 'hpc_workers_reminder_nudge_snoozed';
 const nudgeSnoozed = () => {
@@ -35,6 +36,7 @@ function useReminders() {
 /** On the Profile page: clock-out reminders for this phone, on or off. */
 export function ReminderSettings() {
   const { status, busy, error, change } = useReminders();
+  const { isHod, isAdmin } = useAuth();
   if (!status || status.state === 'unsupported') return null;
   const on = status.state === 'on';
   return (
@@ -45,6 +47,7 @@ export function ReminderSettings() {
       </div>
       <p className="text-sm font-body text-ink/60">
         A notification on this phone when a service you’re clocked in to ends, so you clock out before you leave church.
+        {(isHod || isAdmin) && <> On Monday mornings, last week’s attendance {isHod ? 'for your department' : 'for the church'} too.</>}
       </p>
       <Alert>{error}</Alert>
       {status.state === 'install' && (

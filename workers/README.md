@@ -72,6 +72,9 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres npm tes
      certain on a quiet evening, have a scheduler (e.g. cron-job.org, free)
      call `GET https://workers.hpcglobal.org/api/cron/reminders` every 5
      minutes with the header `Authorization: Bearer <CRON_SECRET>`.
+     The same keys send the Monday summary: from 08:00 on Monday, each head
+     of department with reminders on gets last week's attendance for their
+     department, and administrators the church's — once a week.
    - Optional: `EMAILS_PER_DAY` (default 40) and `EMAILS_PER_ADDRESS_PER_DAY`
      (default 10) — the most password-reset emails the app sends in a day, in
      all and from any one internet address. The Resend account is shared with
