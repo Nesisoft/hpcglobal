@@ -58,8 +58,10 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/postgres npm tes
    - `DB_SCHEMA_SYNC` — `apply`
    - `CRON_SECRET` — a long random string. Vercel sends it with the daily job
      (`vercel.json` → `/api/cron/daily`, 03:00) that makes the coming
-     fortnight's service dates and closes clock-ins left open; without it the
-     job is refused (the app still does both whenever it is used).
+     fortnight's service dates, closes clock-ins left open, and clears exact
+     clock-in positions and QR scan records older than 90 days (the distance
+     from church is kept); without it the job is refused (the app still does
+     the first two whenever it is used).
    - `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` — clock-out reminders on
      workers' phones. Make the pair once with `npx web-push generate-vapid-keys`
      and never change it (phones subscribed with the old key would stop

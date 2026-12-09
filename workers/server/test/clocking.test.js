@@ -417,6 +417,32 @@ test('the daily job runs only for Vercel’s cron, and closes what was left open
   assert.ok(ok.body.closed >= 1);
 });
 
+test('the daily job forgets exact positions and QR scans after 90 days — the distance stays', async () => {
+  const { forgetOldDetails } = require('../src/lib/retention');
+  const DAY = 864e5;
+  const { w } = await freshWorker();
+  const position = { clockInLat: 5.61, clockInLng: -0.076, clockInAccuracy: 12, clockInDistance: 30, clockOutLat: 5.61, clockOutLng: -0.076, clockOutAccuracy: 9 };
+  const atSession = async (daysAgo) => {
+    const s = await session({ startedMinutesAgo: daysAgo * 1440, lengthMinutes: 120 });
+    return prisma.attendance.create({
+      data: { workerId: w.id, sessionId: s.id, method: 'GPS', clockInAt: s.startsAt, status: 'ON_TIME', ...position },
+    });
+  };
+  const old = await atSession(91);
+  const recent = await atSession(89);
+  const oldScan = await prisma.qrScan.create({ data: { workerId: w.id, result: 'BAD_CODE', address: '10.0.0.9', createdAt: new Date(Date.now() - 91 * DAY) } });
+  const newScan = await prisma.qrScan.create({ data: { workerId: w.id, result: 'BAD_CODE', address: '10.0.0.9' } });
+
+  const result = await forgetOldDetails(prisma);
+  assert.ok(result.positions >= 1 && result.scans >= 1);
+  const a = await prisma.attendance.findUnique({ where: { id: old.id } });
+  assert.deepEqual([a.clockInLat, a.clockInLng, a.clockInAccuracy, a.clockOutLat, a.clockOutLng, a.clockOutAccuracy], [null, null, null, null, null, null]);
+  assert.equal(a.clockInDistance, 30, 'how far from church is kept');
+  assert.equal((await prisma.attendance.findUnique({ where: { id: recent.id } })).clockInLat, 5.61, 'recent ones are kept');
+  assert.equal(await prisma.qrScan.count({ where: { id: oldScan.id } }), 0);
+  assert.equal(await prisma.qrScan.count({ where: { id: newScan.id } }), 1);
+});
+
 test('with no CRON_SECRET set, the daily job refuses everyone', async () => {
   const saved = process.env.CRON_SECRET;
   delete process.env.CRON_SECRET;

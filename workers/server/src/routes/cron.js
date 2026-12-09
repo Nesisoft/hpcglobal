@@ -6,11 +6,13 @@ const { withDbRetry } = require('../lib/dbRetry');
 const { handle } = require('../lib/http');
 const { getSettings } = require('../lib/settings');
 const { forgetMade, ensureSessions, closeFinished } = require('../lib/sessions');
+const { forgetOldDetails } = require('../lib/retention');
 const { sendDueReminders } = require('../lib/reminders');
 
 /**
  * Once a day (vercel.json "crons"), whether or not anyone opens the app: make
- * the coming fortnight's service dates and close any clock-ins left open.
+ * the coming fortnight's service dates, close any clock-ins left open, and
+ * clear positions and QR scan records older than 90 days.
  * Everything here also happens whenever someone uses the app; this is the
  * backstop for quiet days.
  *
@@ -31,7 +33,9 @@ router.get('/daily', handle('cron daily', async (req, res) => {
   forgetMade();
   await withDbRetry(() => ensureSessions(prisma), { label: 'cron ensure sessions' });
   const closed = await withDbRetry(() => closeFinished(prisma, settings), { label: 'cron close finished' });
-  res.json({ ok: true, closed: closed.count });
+  // Positions and QR scan records older than 90 days (lib/retention.js).
+  const forgotten = await withDbRetry(() => forgetOldDetails(prisma), { label: 'cron retention' });
+  res.json({ ok: true, closed: closed.count, forgotten });
 }));
 
 /**
