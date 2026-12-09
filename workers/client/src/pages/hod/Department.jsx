@@ -29,6 +29,7 @@ const TABS = [
 const markProps = {
   removeUrl: (a) => `/hod/attendance/${a.id}/remove`,
   canRemove: (a) => a.method === 'MANUAL',
+  clockOutUrl: (a) => `/hod/attendance/${a.id}/clock-out`,
 };
 
 /**

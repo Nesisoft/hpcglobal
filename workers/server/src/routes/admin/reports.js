@@ -11,7 +11,7 @@ const { todayKey, dateOnly, isTime } = require('../../lib/time');
 const { ensureSessions, closeFinished, presentSession } = require('../../lib/sessions');
 const { buildReport, buildRegister, byDepartment, reportCsvRows, parsePeriod } = require('../../lib/reports');
 const { sendCsv } = require('../../lib/csv');
-const { markPresent, removeAttendance, ADMIN_DAYS_BACK } = require('../../lib/marking');
+const { markPresent, removeAttendance, setClockOut, ADMIN_DAYS_BACK } = require('../../lib/marking');
 
 // The church-wide view: today at a glance, reports by worker, department and
 // service, each date's register, and putting attendance right by hand.
@@ -142,6 +142,17 @@ router.post('/sessions/:id/attendance', validate(markSchema), handle('admin mark
 router.post('/attendance/:id/remove', validate(z.object({ reason: reasonText })), handle('admin remove attendance', async (req, res) => {
   const result = await removeAttendance(req.worker, req.params.id, req.body.reason, { daysBack: ADMIN_DAYS_BACK });
   if (result.status) return res.status(result.status).json({ message: result.message });
+  res.json(result);
+}));
+
+const clockOutSchema = z.object({
+  leftAt: z.string({ error: 'Enter when they left' }).refine(isTime, 'Enter when they left, as HH:MM'),
+  reason: reasonText,
+});
+
+router.post('/attendance/:id/clock-out', validate(clockOutSchema), handle('admin set clock-out', async (req, res) => {
+  const result = await setClockOut(req.worker, req.params.id, req.body, { daysBack: ADMIN_DAYS_BACK });
+  if (result.status) return res.status(result.status).json({ message: result.message, field: result.field });
   res.json(result);
 }));
 
