@@ -13,7 +13,7 @@ const { todayKey, dateOnly, addDays, isDateKey, isTime } = require('../lib/time'
 const { ensureSessions, closeFinished, presentSession } = require('../lib/sessions');
 const { buildReport, buildRegister, reportCsvRows, parsePeriod } = require('../lib/reports');
 const { sendCsv } = require('../lib/csv');
-const { markPresent, removeAttendance, HOD_DAYS_BACK } = require('../lib/marking');
+const { markPresent, removeAttendance, setClockOut, HOD_DAYS_BACK } = require('../lib/marking');
 const { presentLeave, reviewLeave, WITH_WORKER } = require('../lib/leave');
 const tickets = require('../lib/tickets');
 const { presentNotice, noticeFields, noticeDates, WITH_DEPARTMENT: NOTICE_DEPARTMENT } = require('../lib/notices');
@@ -173,6 +173,17 @@ router.post('/attendance/:id/remove', validate(removeSchema), handle('hod remove
     departmentId: req.worker.departmentId, daysBack: HOD_DAYS_BACK,
   });
   if (result.status) return res.status(result.status).json({ message: result.message });
+  res.json(result);
+}));
+
+const clockOutSchema = z.object({
+  leftAt: z.string({ error: 'Enter when they left' }).refine(isTime, 'Enter when they left, as HH:MM'),
+  reason: reasonText,
+});
+
+router.post('/attendance/:id/clock-out', validate(clockOutSchema), handle('hod set clock-out', async (req, res) => {
+  const result = await setClockOut(req.worker, req.params.id, req.body, { departmentId: req.worker.departmentId, daysBack: HOD_DAYS_BACK });
+  if (result.status) return res.status(result.status).json({ message: result.message, field: result.field });
   res.json(result);
 }));
 

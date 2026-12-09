@@ -120,4 +120,52 @@ async function removeAttendance(actor, id, reason, { departmentId, daysBack }) {
   });
 }
 
-module.exports = { HOD_DAYS_BACK, ADMIN_DAYS_BACK, markPresent, removeAttendance };
+/**
+ * Put in the clock-out someone forgot: the time they actually left, on their
+ * existing record, so their time at the service is known again. Only for a
+ * record with no clock-out (forgotten, or a mark made without one); a HOD
+ * for their own department within the marking period, never for themselves.
+ */
+async function setClockOut(actor, id, { leftAt, reason }, { departmentId, daysBack }) {
+  const now = new Date();
+  const settings = await getSettings(prisma);
+  return transaction(async (tx) => {
+    const record = await tx.attendance.findUnique({
+      where: { id }, include: { worker: true, session: { include: { service: true } } },
+    });
+    if (!record || (departmentId && record.worker.departmentId !== departmentId)) {
+      return { status: 404, message: 'That record wasn’t found.' };
+    }
+    if (record.workerId === actor.id) return { status: 403, message: 'Someone else must put in your clock-out.' };
+    if (record.clockOutAt) return { status: 409, message: `${fullName(record.worker)} already has a clock-out time.` };
+    const key = dateKey(record.session.date);
+    if (key < addDays(todayKey(now), -daysBack)) {
+      return { status: 400, message: `Records older than ${daysBack} days can’t be changed.` };
+    }
+    const went = at(key, leftAt);
+    const { clockOutUntil } = windowOf(record.session, settings);
+    if (went <= record.clockInAt) {
+      return { status: 400, field: 'leftAt', message: `Leaving must be after they came in, at ${timeOf(record.clockInAt)}.` };
+    }
+    if (went > clockOutUntil || went > now) {
+      return { status: 400, field: 'leftAt', message: `Leaving must be by ${timeOf(clockOutUntil)} and not later than now.` };
+    }
+    const { minutesPresent, leftEarlyMinutes } = departure(record, record.session, settings, went);
+    // Only if nothing has changed since it was read: two people putting it in at once can't both.
+    const done = await tx.attendance.updateMany({
+      where: { id, clockOutAt: null, updatedAt: record.updatedAt },
+      data:  {
+        clockOutAt: went, clockOutMethod: 'MANUAL', minutesPresent, leftEarlyMinutes, autoClockedOut: false,
+        markedById: actor.id, markedByName: fullName(actor), markReason: reason,
+      },
+    });
+    if (!done.count) return { status: 409, message: 'That record has just changed. Reload and try again.' };
+    await audit(tx, actor, {
+      action: 'attendance.clockOut', targetType: 'attendance', targetId: id,
+      summary: `Put in ${fullName(record.worker)}’s clock-out at ${describe(record.session)}: left ${leftAt}: ${reason}`,
+    });
+    return { attendance: presentAttendance(await tx.attendance.findUnique({ where: { id } }), settings) };
+  });
+}
+
+module.exports = { HOD_DAYS_BACK, ADMIN_DAYS_BACK, markPresent, removeAttendance, setClockOut };

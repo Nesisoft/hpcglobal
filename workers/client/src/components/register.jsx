@@ -4,6 +4,7 @@ import { Alert, Field, Modal, Spinner } from './ui';
 import { AttendanceBadge, MethodTag } from './clock';
 import { api } from '../lib/api';
 import { useForm } from '../lib/useForm';
+import { useAuth } from '../lib/auth';
 import { accraToday, addDays, formatDay, formatTime, formatTimeRange, toTimeInput } from '../lib/format';
 
 const STATE = {
@@ -33,12 +34,17 @@ export function countsLine(counts = {}) {
  * absent or not in yet — with marking by hand where `markUrl` is given and
  * the date is recent enough, and removing where `canRemove` allows.
  */
-export function RegisterRows({ data, markUrl, removeUrl, canRemove, onChanged, showDepartment = false }) {
+export function RegisterRows({ data, markUrl, removeUrl, canRemove, clockOutUrl, onChanged, showDepartment = false }) {
+  const { worker: me } = useAuth();
   const [marking, setMarking] = useState(null);
   const [removing, setRemoving] = useState(null);
+  const [puttingOut, setPuttingOut] = useState(null);
   const s = data.session;
   const markable = markUrl && !s.cancelled && new Date(s.startsAt) <= new Date()
     && s.date >= addDays(accraToday(), -data.markDaysBack);
+  // A forgotten clock-out can be put in once the service is over — by someone else.
+  const canPutOut = (r) => Boolean(clockOutUrl && markable && new Date(s.endsAt) <= new Date()
+    && !r.attendance.clockOutAt && r.worker.id !== me?.id);
 
   if (!data.rows.length) return <p className="py-8 text-center text-sm font-body text-ink/45">Nobody to show.</p>;
   return (
@@ -58,6 +64,11 @@ export function RegisterRows({ data, markUrl, removeUrl, canRemove, onChanged, s
                     : r.attendance.clockOutAt ? <> · Out {formatTime(r.attendance.clockOutAt)}</>
                       : r.attendance.method === 'MANUAL' ? null
                         : <span className="text-green-700"> · still in</span>}
+                  {canPutOut(r) && (
+                    <button onClick={() => setPuttingOut(r)} className="block text-xs font-body text-purple-brand hover:underline mt-0.5 print:hidden">
+                      Put in when they left
+                    </button>
+                  )}
                 </p>
                 <div className="flex items-center gap-2 sm:w-72">
                   <div className="flex items-center gap-2 flex-wrap flex-1 min-w-0">
@@ -89,6 +100,10 @@ export function RegisterRows({ data, markUrl, removeUrl, canRemove, onChanged, s
       {marking && (
         <MarkDialog row={marking} session={s} url={markUrl}
           onClose={() => setMarking(null)} onDone={async () => { setMarking(null); await onChanged(); }} />
+      )}
+      {puttingOut && (
+        <ClockOutDialog row={puttingOut} session={s} url={clockOutUrl(puttingOut.attendance)}
+          onClose={() => setPuttingOut(null)} onDone={async () => { setPuttingOut(null); await onChanged(); }} />
       )}
       {removing && (
         <RemoveDialog row={removing} url={removeUrl(removing.attendance)}
@@ -175,6 +190,35 @@ function MarkDialog({ row, session, url, onClose, onDone }) {
         </div>
         <Field label="Reason" error={errors.reason} required htmlFor="mark-reason" hint="For example: “Phone battery died — I saw her ushering.”">
           <textarea id="mark-reason" className="input min-h-[80px]" maxLength={300} value={values.reason} onChange={set('reason')} />
+        </Field>
+      </form>
+    </Modal>
+  );
+}
+
+function ClockOutDialog({ row, session, url, onClose, onDone }) {
+  const { values, set, errors, formError, busy, submit } = useForm({ leftAt: toTimeInput(session.endsAt), reason: '' });
+  async function send(e) {
+    e.preventDefault();
+    const ok = await submit(() => api.post(url, values));
+    if (ok) await onDone();
+  }
+  return (
+    <Modal title={`When did ${row.worker.name} leave?`} onClose={onClose} busy={busy}
+      footer={<>
+        <button type="button" onClick={onClose} disabled={busy} className="btn-outline">Cancel</button>
+        <button type="submit" form="put-clock-out" disabled={busy} className="btn-primary">{busy ? <Spinner size={15} /> : 'Save'}</button>
+      </>}>
+      <form id="put-clock-out" onSubmit={send} className="space-y-4" noValidate>
+        <Alert>{formError}</Alert>
+        <p className="text-sm font-body text-ink/65">
+          They clocked in at {formatTime(row.attendance.clockInAt)} but didn’t clock out. Put in when they left, and their time at the service is counted. This is recorded with your name.
+        </p>
+        <Field label="Left at" error={errors.leftAt} required htmlFor="put-out-time">
+          <input id="put-out-time" type="time" className="input" value={values.leftAt} onChange={set('leftAt')} />
+        </Field>
+        <Field label="Reason" error={errors.reason} required htmlFor="put-out-reason" hint="For example: “Left with me after the closing prayer; her battery had died.”">
+          <textarea id="put-out-reason" className="input min-h-[80px]" maxLength={300} value={values.reason} onChange={set('reason')} />
         </Field>
       </form>
     </Modal>

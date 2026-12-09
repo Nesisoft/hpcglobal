@@ -492,3 +492,16 @@ model PushSubscription {
 
   @@index([workerId])
 }
+
+/// A Monday summary sent: one per department (or the whole church) per
+/// week — the unique key, so two servers can't both send it.
+model WeeklyDigest {
+  id        String   @id @default(uuid())
+  /// "department:<id>" or "church".
+  scope     String
+  /// The Monday of the week summed up.
+  weekStart DateTime @db.Date
+  sentAt    DateTime @default(now())
+
+  @@unique([scope, weekStart])
+}

@@ -8,6 +8,7 @@ const { getSettings } = require('../lib/settings');
 const { forgetMade, ensureSessions, closeFinished } = require('../lib/sessions');
 const { forgetOldDetails } = require('../lib/retention');
 const { sendDueReminders } = require('../lib/reminders');
+const { sendWeeklyDigests } = require('../lib/digest');
 
 /**
  * Once a day (vercel.json "crons"), whether or not anyone opens the app: make
@@ -39,7 +40,7 @@ router.get('/daily', handle('cron daily', async (req, res) => {
 }));
 
 /**
- * Clock-out reminders, for a scheduler that calls every few minutes (Vercel's
+ * Clock-out reminders (and the Monday summaries), for a scheduler that calls every few minutes (Vercel's
  * free plan runs its own jobs only once a day). The app also checks whenever
  * it is used, so this only makes the timing sure on a quiet evening. Same
  * "Authorization: Bearer <CRON_SECRET>".
@@ -47,7 +48,9 @@ router.get('/daily', handle('cron daily', async (req, res) => {
 router.get('/reminders', handle('cron reminders', async (req, res) => {
   if (!fromScheduler(req)) return res.status(401).json({ message: 'Not allowed.' });
   const result = await withDbRetry(() => sendDueReminders(prisma), { label: 'cron reminders' });
-  res.json({ ok: true, ...result });
+  // And, on a Monday morning, the weekly summaries.
+  const digest = await withDbRetry(() => sendWeeklyDigests(prisma), { label: 'cron digest' });
+  res.json({ ok: true, ...result, summaries: digest.sent });
 }));
 
 module.exports = router;

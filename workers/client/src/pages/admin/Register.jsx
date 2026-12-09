@@ -29,6 +29,7 @@ export default function AdminRegister() {
         markUrl={`/admin/sessions/${sessionId}/attendance`}
         removeUrl={(a) => `/admin/attendance/${a.id}/remove`}
         canRemove={() => true}
+        clockOutUrl={(a) => `/admin/attendance/${a.id}/clock-out`}
         showDepartment={!departmentId}
       />
     </AppShell>
