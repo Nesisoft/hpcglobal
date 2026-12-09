@@ -14,8 +14,21 @@ export class LocationError extends Error {
   }
 }
 
-/** Resolves to `{ latitude, longitude, accuracy }` (accuracy in metres). */
-export function getPosition({ timeout = 15000 } = {}) {
+// A phone's first answer indoors is often rough — hundreds of metres, from
+// the mobile masts — and sharpens over the next few seconds as GPS and Wi-Fi
+// come in. So the app listens for a little while rather than taking the
+// first answer: it stops as soon as one is good enough, and otherwise takes
+// the sharpest it heard. That is what kept people standing in church from
+// being told they were far away.
+const GOOD_ENOUGH_M = 35;
+const LISTEN_AFTER_FIRST_MS = 6000;
+
+/**
+ * Resolves to `{ latitude, longitude, accuracy }` (accuracy in metres): the
+ * first fix within GOOD_ENOUGH_M, or else the most accurate one heard in the
+ * LISTEN_AFTER_FIRST_MS after the first.
+ */
+export function getPosition({ timeout = 15000, goodEnoughM = GOOD_ENOUGH_M, listenMs = LISTEN_AFTER_FIRST_MS } = {}) {
   return new Promise((resolve, reject) => {
     // Browsers share the location only with secure pages (https, or
     // localhost); over http the fix is the address, not another browser.
@@ -30,18 +43,33 @@ export function getPosition({ timeout = 15000 } = {}) {
     // The timeout only starts once permission is given, so a permission
     // question left unanswered would otherwise spin for ever.
     let settled = false;
-    const guard = setTimeout(() => finish(null, new LocationError('TIMEOUT')), timeout + 45000);
+    let best = null;
+    let listening = null;
+    let watchId = null;
+    const guard = setTimeout(() => finish(best, best ? null : new LocationError('TIMEOUT')), timeout + 45000);
     function finish(value, error) {
       if (settled) return;
       settled = true;
       clearTimeout(guard);
+      clearTimeout(listening);
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
       if (error) reject(error); else resolve(value);
     }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => finish({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy }),
-      (err) => finish(null, new LocationError(err.code === 1 ? 'DENIED' : err.code === 3 ? 'TIMEOUT' : 'UNAVAILABLE')),
+    watchId = navigator.geolocation.watchPosition(
+      ({ coords }) => {
+        const fix = { latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy };
+        if (!best || fix.accuracy < best.accuracy) best = fix;
+        if (fix.accuracy <= goodEnoughM) finish(best);
+        else if (!listening) listening = setTimeout(() => finish(best), listenMs);
+      },
+      // Once there is a fix, a later hiccup (a timeout between updates) just
+      // ends the listening with the best so far.
+      (err) => (best ? finish(best)
+        : finish(null, new LocationError(err.code === 1 ? 'DENIED' : err.code === 3 ? 'TIMEOUT' : 'UNAVAILABLE'))),
       { enableHighAccuracy: true, timeout, maximumAge: 0 },
     );
+    // A browser may answer at once, before watchId is set: stop it now.
+    if (settled && watchId !== null) navigator.geolocation.clearWatch(watchId);
   });
 }
 
