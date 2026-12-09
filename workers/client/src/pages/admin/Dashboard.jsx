@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Users, UserPlus, CalendarOff, Percent, ChevronRight } from 'lucide-react';
+import { Users, UserPlus, CalendarOff, Percent, ChevronRight, MapPinOff } from 'lucide-react';
 import AppShell from '../../components/AppShell';
 import { Alert, Empty, PageHeader, Spinner, StatCard } from '../../components/ui';
 import { PhaseChip } from '../../components/clock';
@@ -66,6 +66,8 @@ export default function Dashboard() {
             )}
           </section>
 
+          {data.problems && <Problems problems={data.problems} />}
+
           <WeeklyTrend weeks={data.month.weeks} />
 
           {data.departments.length > 0 && (
@@ -88,5 +90,72 @@ export default function Dashboard() {
         </div>
       )}
     </AppShell>
+  );
+}
+
+const REASON = {
+  TOO_FAR:              'Too far from the venue',
+  NO_LOCATION:          'The venue’s location isn’t set',
+  LOCATION_DENIED:      'Location blocked on the phone',
+  LOCATION_TIMEOUT:     'The phone took too long to find itself',
+  LOCATION_UNAVAILABLE: 'The phone couldn’t find itself',
+  LOCATION_INSECURE:    'Opened at the wrong address (not https)',
+  LOCATION_UNSUPPORTED: 'A browser without location',
+  NOT_OPEN:             'Before clock-in opened',
+  CLOSED:               'After it had closed',
+  CANCELLED:            'A cancelled service',
+  NOT_IN:               'Clocking out without clocking in',
+};
+
+/**
+ * Clock-ins that didn't happen this past week, and why — with a plain hint
+ * on what would help: widening a radius, or the QR code.
+ */
+function Problems({ problems: p }) {
+  if (!p.total) {
+    return (
+      <section className="card p-4 sm:p-5 flex items-center gap-3">
+        <MapPinOff size={18} className="text-green-600 flex-shrink-0" aria-hidden="true" />
+        <p className="text-sm font-body text-ink/65">No clock-in problems in the last 7 days.</p>
+      </section>
+    );
+  }
+  const far = p.tooFar;
+  let hint = null;
+  if (far.count >= 3) {
+    if (far.poorAccuracy * 2 >= far.count) {
+      hint = 'Most of the “too far” phones had only a rough idea where they were — usually indoors. Widening the radius won’t help much: point people to the QR code on the screen at church.';
+    } else if (far.medianBeyondM != null && far.medianBeyondM <= 100) {
+      hint = `Most of the “too far” phones knew where they were and were just outside the limit — typically ${far.medianBeyondM} m beyond. Consider widening the radius in Services.`;
+    } else {
+      hint = 'The “too far” phones were well beyond the limit. Check the venue’s location is set right in Services.';
+    }
+  }
+  return (
+    <section className="card p-4 sm:p-5">
+      <div className="flex items-center justify-between mb-1">
+        <h2 className="section-label">Clock-in problems — last 7 days</h2>
+        <Link to="/admin/services" className="text-sm font-body text-purple-brand hover:underline">Services</Link>
+      </div>
+      <p className="text-sm font-body text-ink/65 mb-3">
+        {p.total} refused, {p.people} {p.people === 1 ? 'person' : 'people'}
+        {p.refusedPairs > 0 && <> · {p.refusedThenIn} of {p.refusedPairs} got in after all (GPS, the QR code or by hand)</>}
+      </p>
+      <ul className="space-y-1.5 mb-3">
+        {p.byReason.map((r) => (
+          <li key={r.reason} className="flex items-center gap-3 text-sm font-body">
+            <span className="flex-1 min-w-0 text-ink/80">{REASON[r.reason] ?? r.reason}</span>
+            <span className="tabular-nums text-ink font-medium">{r.count}</span>
+          </li>
+        ))}
+      </ul>
+      {far.count > 0 && (
+        <p className="text-xs font-body text-ink/50">
+          Too far: typically {far.medianBeyondM ?? '—'} m beyond the limit; phones typically sure to {far.medianAccuracyM ?? '—'} m
+          {far.poorAccuracy > 0 && <>; {far.poorAccuracy} with only a rough fix (over 100 m)</>}.
+        </p>
+      )}
+      {hint && <p className="mt-3 rounded-lg bg-gold/10 border border-gold/30 p-3 text-sm font-body text-ink/75">{hint}</p>}
+    </section>
   );
 }

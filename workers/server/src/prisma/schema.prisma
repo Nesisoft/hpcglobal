@@ -505,3 +505,28 @@ model WeeklyDigest {
 
   @@unique([scope, weekStart])
 }
+
+enum ClockAction {
+  IN
+  OUT
+}
+
+/// A clock-in or out that didn't happen — refused by the server (too far,
+/// not open, closed…) or stopped on the phone (location blocked, too slow) —
+/// so the office can see whether GPS works at a venue and tune its radius.
+/// No position: only how far, the limit then, and the phone's accuracy.
+/// Kept 90 days (lib/retention.js).
+model ClockRefusal {
+  id        String      @id @default(uuid())
+  workerId  String?
+  sessionId String?
+  action    ClockAction
+  reason    String
+  distanceM Int?
+  allowedM  Int?
+  accuracyM Int?
+  createdAt DateTime    @default(now())
+
+  @@index([createdAt])
+}
+

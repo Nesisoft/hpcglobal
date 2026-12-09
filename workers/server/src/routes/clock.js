@@ -13,6 +13,7 @@ const { windowOf, clockInState, arrival, departure } = require('../lib/clock');
 const { atVenue, hasLocation } = require('../lib/geo');
 const { sessionForCode } = require('../lib/qr');
 const { ensureSessions, closeFinished, presentSession, presentAttendance } = require('../lib/sessions');
+const { logRefusal } = require('../lib/refusals');
 
 // A worker's own clocking: what's on today, clock in and out (by the phone's
 // position, or the QR code at church), and their history.
@@ -90,6 +91,7 @@ function venueRefusal(service, position) {
   if (check.ok) return null;
   const far = check.distanceM >= 1000 ? `${(check.distanceM / 1000).toFixed(1)} km` : `${check.distanceM} m`;
   return {
+    check,
     status: 400,
     body: {
       code:      'TOO_FAR',
@@ -98,6 +100,12 @@ function venueRefusal(service, position) {
     },
   };
 }
+
+/** Log a refusal for being away from the venue, with how far and how sure the phone was. */
+const logAway = (req, session, action, away) => logRefusal(prisma, {
+  workerId: req.worker.id, sessionId: session.id, action, reason: away.body.code,
+  distanceM: away.check?.distanceM, allowedM: away.check?.allowedM, accuracyM: req.body.accuracy,
+});
 
 const lateness = (a) => (a.status === 'ON_TIME'
   ? 'on time'
@@ -135,9 +143,15 @@ router.post('/in', validate(positionSchema), handle('clock in', async (req, res)
   if (!session || !session.service.active) return res.status(404).json({ message: 'That service date wasn’t found.' });
 
   const closed = windowRefusal(session, settings, now);
-  if (closed) return res.status(closed.status).json(closed.body);
+  if (closed) {
+    await logRefusal(prisma, { workerId: req.worker.id, sessionId: session.id, action: 'in', reason: closed.body.code });
+    return res.status(closed.status).json(closed.body);
+  }
   const away = venueRefusal(session.service, req.body);
-  if (away) return res.status(away.status).json(away.body);
+  if (away) {
+    await logAway(req, session, 'in', away);
+    return res.status(away.status).json(away.body);
+  }
 
   const { latitude, longitude, accuracy } = req.body;
   const record = await recordClockIn(req.worker.id, session, settings, now, {
@@ -188,9 +202,18 @@ router.post('/out', validate(positionSchema), handle('clock out', async (req, re
   const attendance = await prisma.attendance.findUnique({ where: { workerId_sessionId: { workerId: req.worker.id, sessionId: session.id } } });
 
   const refusal = clockOutRefusal(attendance, session, settings, now);
-  if (refusal) return res.status(refusal.status).json(refusal.body);
+  if (refusal) {
+    // Already out is a second tap, not a problem.
+    if (refusal.body.code !== 'ALREADY_OUT') {
+      await logRefusal(prisma, { workerId: req.worker.id, sessionId: session.id, action: 'out', reason: refusal.body.code });
+    }
+    return res.status(refusal.status).json(refusal.body);
+  }
   const away = venueRefusal(session.service, req.body);
-  if (away) return res.status(away.status).json(away.body);
+  if (away) {
+    await logAway(req, session, 'out', away);
+    return res.status(away.status).json(away.body);
+  }
 
   const { latitude, longitude, accuracy } = req.body;
   const record = await recordClockOut(attendance, session, settings, now, {
@@ -302,6 +325,20 @@ router.post('/qr', validate(qrSchema), handle('clock qr', async (req, res) => {
     session:    presented,
     message:    `Clocked out of ${session.service.name} at ${spoken(now)} — ${presentFor(record.minutesPresent)} in all.`,
   });
+}));
+
+// ─── When the phone couldn't find itself ─────────────────────────────────────
+
+const problemSchema = z.object({
+  sessionId: z.string().min(1).max(64).optional().nullable(),
+  action:    z.enum(['in', 'out']),
+  kind:      z.enum(['DENIED', 'TIMEOUT', 'UNAVAILABLE', 'INSECURE', 'UNSUPPORTED']),
+});
+
+/** The phone gave no location, so the server never heard of the attempt: noted for the office. */
+router.post('/problem', validate(problemSchema), handle('clock problem', async (req, res) => {
+  await logRefusal(prisma, { workerId: req.worker.id, sessionId: req.body.sessionId, action: req.body.action, reason: `LOCATION_${req.body.kind}` });
+  res.json({ ok: true });
 }));
 
 // ─── History ──────────────────────────────────────────────────────────────────
