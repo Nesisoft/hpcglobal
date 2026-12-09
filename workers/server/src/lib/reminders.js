@@ -72,7 +72,11 @@ function tick(db) {
       if (now - lastTick >= EVERY_MS && push.configure()) {
         lastTick = now;
         await Promise.race([
-          sendDueReminders(db).catch((err) => console.error('[reminders]', err?.message || err)),
+          Promise.all([
+            sendDueReminders(db).catch((err) => console.error('[reminders]', err?.message || err)),
+            // The Monday summary goes out the same way (lib/digest.js).
+            require('./digest').sendWeeklyDigests(db).catch((err) => console.error('[digest]', err?.message || err)),
+          ]),
           new Promise((resolve) => setTimeout(resolve, 4000)),
         ]);
       }
